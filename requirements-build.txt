@@ -1,0 +1,7 @@
+# 仅重新打包 Windows 单文件可执行程序时安装。
+# 用法：python -m pip install -r requirements-build.txt
+-r requirements.txt
+pyinstaller>=6.16,<7
+
+# 说明：tools/make_icon.py 仅在需要重新生成图标时还要用到 Pillow。
+# 应用运行和 PyInstaller 打包都不需要 Pillow；已生成好的图标在 assets/ 内。

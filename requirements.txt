@@ -1,0 +1,3 @@
+# 67函数 Aurora 的运行依赖
+# 已验证环境：Python 3.12.9、PySide6-Essentials 6.12.0、Windows 11 64 位
+PySide6-Essentials>=6.8,<7

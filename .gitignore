@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# 虚拟环境与本地工具
+.venv/
+venv/
+.idea/
+.vscode/
+
+# PyInstaller 构建产物（源码仓库不提交二进制）
+build/
+dist/
+*.manifest
+*.pkg
+
+# PyInstaller 单文件启动时可能产生的解包目录
+_MEI*/
+
+# 测试、覆盖率与类型检查缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 本地数据、临时文件与系统文件
+settings.json
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
