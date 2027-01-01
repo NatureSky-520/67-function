@@ -188,6 +188,11 @@ class LabView(QWidget):
         self.active_legend.setFont(T.ui(9.2, 700))
         self.active_legend.setStyleSheet(f"color:{T.ACCENT}; background:transparent;")
         top.addWidget(self.active_legend)
+        # 屏幕看图默认使用 OpenGL 硬件栅格化；这里一眼标明实际运行的后端。
+        self.render_badge = QLabel("")
+        self.render_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.render_badge.setFont(T.ui(8.1, 600))
+        top.addWidget(self.render_badge, alignment=Qt.AlignmentFlag.AlignVCenter)
         top.addStretch(1)
         self.plot_hint = label("拖动平移 · 滚轮缩放 · 双击复位", 8.5, 400, T.MUTED)
         self.plot_hint.setStyleSheet(f"color:{T.MUTED}; background:transparent;")
@@ -201,9 +206,37 @@ class LabView(QWidget):
         lay.addLayout(top)
         self.plot = PlotCanvas()
         self.plot.setMinimumHeight(356)
+        self.plot.backendChanged.connect(self._sync_render_badge)
+        self._sync_render_badge()
         lay.addWidget(self.plot, 1)
         self.plot_card = f
         self.left_layout.addWidget(f, 1)
+
+    def _sync_render_badge(self) -> None:
+        """把真实后端状态写到画图卡片上；GPU 初始化中不提前宣称已加速。"""
+        if not hasattr(self, "render_badge") or not hasattr(self, "plot"):
+            return
+        on = self.plot.backend == "opengl"
+        pending = on and not self.plot.gpu_identity
+        if pending:
+            text, bg, fg = "GPU 初始化中…", T.SURFACE_2, T.MUTED
+        elif on:
+            text, bg, fg = "● GPU 加速", T.ACCENT_SOFT, T.ACCENT_PRESS
+        else:
+            text, bg, fg = "CPU 渲染", T.SURFACE_2, T.MUTED
+        self.render_badge.setText(text)
+        self.render_badge.setStyleSheet(
+            f"QLabel {{ color:{fg}; background:{bg}; border:1px solid {T.BORDER}; "
+            "border-radius:11px; padding:3px 9px; }"
+        )
+        self.render_badge.setToolTip(self.plot.backend_tooltip)
+        self.render_badge.setAccessibleName(f"函数图像渲染后端：{text}")
+
+    def set_render_backend(self, mode: str) -> bool:
+        """切换实时看图后端（'gpu' / 'cpu'）；导出始终走 CPU 矢量渲染。"""
+        ok = self.plot.set_backend(mode)
+        self._sync_render_badge()
+        return ok
 
     def _build_expression_card(self):
         f, lay = card(16, 8)

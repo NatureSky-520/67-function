@@ -4,9 +4,9 @@
 
 <p align="center"><strong>让每一个函数，都被看见。</strong></p>
 
-<p align="center">面向数学教师的离线函数教学工作台 · <strong>v2.1.0 Aurora</strong></p>
+<p align="center">面向数学教师的离线函数教学工作台 · <strong>v2.2.0 Aurora</strong></p>
 
-> 一个基于 **Python + PySide6 / Qt 6** 的教师端教学软件：多函数绘图、参数实验、教师教案、随堂练习和专注计时器集中在同一个窗口。数据只保存在本机，不联网、不需要账号。
+> 一个基于 **Python + PySide6 / Qt 6** 的教师端教学软件：多函数绘图、参数实验、教师教案、随堂练习和专注计时器集中在同一个窗口。实时函数图像支持 **OpenGL GPU 硬件加速**，也可一键切换 CPU 兼容渲染。数据只保存在本机，不联网、不需要账号。
 
 ![67函数 Aurora 教学工作台](docs/screenshots/01-home.png)
 
@@ -16,7 +16,7 @@
 
 不包含宣传片、视频工程、配乐、成片、推广海报或任何音视频素材。运行时不需要这些内容。
 
-- 主程序版本：`2.1.0`（Aurora）
+- 主程序版本：`2.2.0`（Aurora）
 - 验证环境：Windows 11 64 位、Python 3.12.9、PySide6-Essentials 6.12.0
 - 运行依赖：仅 `PySide6-Essentials`；表达式解析、数值分析、绘图与题库全部由本仓库代码实现
 - 开源许可：MIT（见 [LICENSE](LICENSE)）；第三方依赖许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -50,7 +50,19 @@ python run_67.py
 | --- | --- |
 | ![随堂练习](docs/screenshots/06-practice.png) | ![专注计时器](docs/screenshots/07-tools.png) |
 
-更多截图：[关于窗口](docs/screenshots/08-about.png) · [使用指南](docs/screenshots/09-guide.png) · [150% 缩放](docs/screenshots/10-hidpi-150.png) · [1100×650 紧凑窗口](docs/screenshots/11-compact-window.png) · [Windows 构建运行效果](docs/screenshots/12-packaged-app.png) · [1920×1150 最大化主图](docs/screenshots/13-lab-maximized.png) · [单独看图](docs/screenshots/14-focus-mode.png) · [坐标轴边界修复示例](docs/screenshots/15-boundary-fixed.png) · [PNG 导出示例](docs/screenshots/16-export-example.png)
+更多截图：[关于窗口](docs/screenshots/08-about.png) · [使用指南](docs/screenshots/09-guide.png) · [150% 缩放](docs/screenshots/10-hidpi-150.png) · [1100×650 紧凑窗口](docs/screenshots/11-compact-window.png) · [1920×1150 最大化主图](docs/screenshots/13-lab-maximized.png) · [单独看图](docs/screenshots/14-focus-mode.png) · [坐标轴边界修复示例](docs/screenshots/15-boundary-fixed.png) · [PNG 导出示例](docs/screenshots/16-export-example.png)
+
+## v2.2.0 更新：OpenGL GPU 加速看图
+
+- 函数实验室的实时图像视口在兼容的 Windows 显卡上使用 Qt `QOpenGLWidget` 与 `OpenGL2` 绘制引擎，由显卡完成抗锯齿栅格化与合成。画图卡片标题旁显示 `GPU 加速`（初始化中显示 `GPU 初始化中…`）；其余界面控件仍是轻量 Qt 控件。
+- 程序读取实际 OpenGL 厂商、型号、版本，并检查绘制自检；`llvmpipe`、`SwiftShader` 等软件实现不会被当作硬件加速。上下文失败或绘制异常时自动在原窗口回退 `CPU 渲染`，保留当前函数、参数和视窗。
+- 菜单「工作台 → GPU 加速看图」可即时切换并记忆；环境变量 `SIXTYSEVEN_RENDER_BACKEND=cpu` 强制 CPU，`gpu` 主动尝试 GPU。标识悬浮提示显示显卡型号、OpenGL 版本或回退原因。
+- **PNG / SVG 导出不受影响**：导出继续使用独立的 CPU 矢量路径，同一函数在 GPU 与 CPU 模式下导出的 PNG 哈希完全一致。
+- 本开发机实测：NVIDIA GeForce RTX 4050 Laptop GPU，OpenGL 4.6.0 NVIDIA 621.47，实际绘制引擎 `Type.OpenGL2`；GPU/CPU 切换、重启记忆、环境变量、软件渲染器回退、绘制失败回退、交互与导出均通过测试。细节与兼容性说明见 [`docs/GPU_ACCELERATION.md`](docs/GPU_ACCELERATION.md)。
+
+![v2.2.0 函数实验室：实时图像由 GPU 渲染，卡片显示 GPU 加速](docs/screenshots/02-lab.png)
+
+![关闭 GPU 后的 CPU 兼容路径：图像、标记与交互保持不变](docs/screenshots/20-cpu-fallback.png)
 
 ## 功能一览
 
@@ -63,10 +75,11 @@ python run_67.py
 - 最多四个函数槽 f₁～f₄，独立曲线配色、显示 / 隐藏、移除与切换当前函数。
 - 自研表达式解析与绘图，无第三方数学库依赖：支持 `+ - × ÷ ^`、括号、隐式乘法（如 `2x`、`a(x-c)^2`）、常用函数 `sin cos tan asin acos atan sinh cosh tanh exp ln lg abs sqrt floor ceil sign round` 等，以及常量 `pi`、`π` 和 `e`。
 - 参数滑块 `a b c d` 及扩展参数按当前表达式显示；提供随函数类型变化的变量含义、提示与默认参数。
-- **图像交互**：滚轮以指针位置为中心缩放、按住拖动平移、双击或 `Home/0` 复位、`+/-` 缩放；支持单指平移、双指捏合以及触控板手势。
+- **GPU 看图后端**：默认在嵌入的 OpenGL 视口内由显卡绘制、合成；不支持硬件 OpenGL 时自动回退 CPU。菜单「工作台 → GPU 加速看图」或环境变量 `SIXTYSEVEN_RENDER_BACKEND=cpu / gpu` 可选；状态标识显示实际后端。
+- **图像交互**：滚轮以指针位置为中心缩放、按住拖动平移、双击或 `Home/0` 复位、`+/-` 缩放；支持单指平移、双指捏合以及触控板手势。GPU 与 CPU 后端下交互和几何一致。
 - **图像观察**：在当前视窗内数值估算零点、y 轴交点、局部极值、奇偶性，并明确标注结果来自有限采样，关键结论需结合解析推导。
 - **单独看图**：右上角「单独看图」隐藏侧栏、菜单、表达式和参数面板，在同一窗口将当前函数图像放到最大；`Esc` 或「退出看图」恢复，参数与视窗原样保留。
-- **图像导出**：当前图可导出为带坐标轴、网格、曲线与标记的 **PNG** 或矢量 **SVG**。
+- **图像导出**：当前图可导出为带坐标轴、网格、曲线与标记的 **PNG** 或矢量 **SVG**。导出走独立 CPU 矢量路径，不依赖窗口显卡后端。
 - **12 个内置教学场景**与随机出图；非法表达式给出可读提示并保留上一次有效曲线。
 - **Aurora 2.1.0 边界修复**：`sqrt(x)`、`ln(x)`、`x^0.5` 等曲线会完整接到定义域边界，同时仍能识别 `1/x`、`1/(x-1)^2`、`tan(x)` 等间断，不把渐近线连起来。窗口显示与 PNG / SVG 导出共用同一套采样裁剪逻辑。
 
@@ -87,7 +100,7 @@ python run_67.py
 
 ### 菜单与快捷键
 
-- 菜单栏：文件 / 工作台 / 帮助；侧栏：使用指南、关于。
+- 菜单栏：文件 / 工作台 / 帮助；侧栏：使用指南、关于。工作台菜单包含可勾选的「GPU 加速看图」。
 - `F1` 使用指南，`Esc` 关闭对话框；`Ctrl+1` 至 `Ctrl+5` 切换五个视图；其他导出、新建、保存工作区快捷键见菜单。
 - 采用系统字体回退：Microsoft YaHei UI / Microsoft YaHei / PingFang SC / Noto Sans CJK，公式优先 Cambria Math / STIX Two Math / Times New Roman。仓库不分发第三方字体文件。
 
@@ -103,7 +116,7 @@ python -m PyInstaller --noconfirm --clean 67函数.spec
 生成文件为 `dist\67函数.exe`（单文件、窗口程序、无控制台、内嵌图标与版本信息）。`67函数.spec` 会把 `assets/` 一起打入并排除未使用的 Tkinter 等模块。
 
 - 单文件运行时会先解压内置运行环境，首次启动可能需要数秒。
-- 请把程序放在当前用户有写入权限的位置。当前 `runtime_tmpdir='.'` 会使用启动时的工作目录创建临时解包目录并在退出时清理；不要从只读目录、压缩包预览窗口直接启动。使用快捷方式时把「起始位置」设为可写目录。
+- 请把程序放在当前用户可正常运行的位置。当前打包配置使用系统临时目录创建并清理 `_MEI*` 解包目录；不要从压缩包预览窗口直接启动。若系统临时目录不可写，请先修复当前用户的 TEMP 权限。
 - 未签名的本地构建可能触发 Windows SmartScreen 提示；公开发布时建议签名并校验哈希。
 - 重新生成图标（可选）：`python -m pip install "Pillow>=11,<14"` 后运行 `python tools/make_icon.py`。应用运行与打包使用已有 `assets/` 文件，不需要 Pillow。
 
@@ -115,14 +128,14 @@ python -m unittest discover -s tests -v
 
 `tests/test_core.py` 不依赖图形界面，覆盖表达式求值、隐式乘法、参数识别、定义域边界、间断点、零点分析、题库确定性和教师版 / 学生版 HTML 差异。当前共 **9 项核心回归测试**。
 
-界面部分在开发时另行于真实 Windows 窗口和 Qt 隐藏屏幕渲染中验证：12 个预设、PNG/SVG 导出、工作区 JSON 往返、作答流程与解析、计时器、紧凑布局、100%–150% 缩放和单独看图模式。截图见 `docs/screenshots/`。若修改了界面，建议同时手动走查 1440×900、1100×650 和最小 900×590 三种尺寸。
+界面部分在开发时另行于真实 Windows 窗口和 Qt 隐藏屏幕渲染中验证：12 个预设、PNG/SVG 导出、工作区 JSON 往返、作答流程与解析、计时器、紧凑布局、100%–150% 缩放和单独看图模式。GPU 实时视口另外验证了硬件身份、实际 `OpenGL2` 绘制、GPU 下缩放/平移、CPU/GPU 即时切换与重启记忆、软件渲染器回退和绘制失败回退，以及两种后端导出哈希一致。截图见 `docs/screenshots/`。若修改了界面，建议同时手动走查 1440×900、1100×650 和最小 900×590 三种尺寸。
 
 ## 本地数据与隐私
 
 - 应用不联网，无账号、无遥测、无统计上报，也不调用在线服务。
 - 设置保存在 `%LOCALAPPDATA%\67函数\settings.json`；可设置环境变量 `SIXTYSEVEN_DATA_DIR` 指向其他目录，便于便携部署或测试。
 - 工作区 JSON 与导出的 PNG / SVG / HTML 只写入用户主动选择的位置。
-- 单文件构建会在启动时创建工作目录下的 `_MEI*` 临时解包目录并自动清理，此目录不应提交到版本库。
+- 单文件构建会在启动时创建系统临时目录下的 `_MEI*` 临时解包目录并自动清理，此目录不应提交到版本库。
 
 ## 源码结构
 
@@ -132,7 +145,7 @@ python -m unittest discover -s tests -v
 ├─ app/
 │  ├─ qt_application.py      主窗口、侧栏、菜单、通知、指南、关于
 │  ├─ qt_theme.py            设计令牌、字体、QSS 组件、响应式布局
-│  ├─ qt_plot.py             矢量绘图引擎、交互、PNG / SVG 导出
+│  ├─ qt_plot.py             矢量绘图引擎、OpenGL GPU 实时视口、CPU 回退、交互、PNG / SVG 导出
 │  ├─ qt_home.py             教学工作台
 │  ├─ qt_lab.py              函数实验室
 │  ├─ qt_library.py          示例图库
@@ -146,6 +159,7 @@ python -m unittest discover -s tests -v
 │  └─ __main__.py            模块入口
 ├─ assets/                   原创图标（PNG / 多尺寸 ICO）
 ├─ docs/screenshots/         软件界面实际截图
+├─ docs/GPU_ACCELERATION.md  GPU 加速原理、回退策略、验证与排错
 ├─ packaging/version_info.txt
 ├─ tools/make_icon.py        图标生成脚本（重做图标时才需要 Pillow）
 ├─ tests/test_core.py        核心回归测试

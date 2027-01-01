@@ -2,8 +2,8 @@
 # Windows 可执行文件的版本资源与“属性 → 详细信息”内容。
 VSVersionInfo(
     ffi=FixedFileInfo(
-  filevers=(2, 1, 0, 0),
-  prodvers=(2, 1, 0, 0),
+  filevers=(2, 2, 0, 0),
+  prodvers=(2, 2, 0, 0),
         mask=0x3F,
         flags=0x0,
         OS=0x40004,
@@ -19,12 +19,12 @@ VSVersionInfo(
                     [
                         StringStruct("CompanyName", "67函数"),
                         StringStruct("FileDescription", "67函数 Aurora · 教师函数教学台"),
-        StringStruct("FileVersion", "2.1.0.0"),
+        StringStruct("FileVersion", "2.2.0.0"),
                         StringStruct("InternalName", "67函数"),
                         StringStruct("LegalCopyright", "Copyright © 2026 67函数"),
                         StringStruct("OriginalFilename", "67函数.exe"),
                         StringStruct("ProductName", "67函数"),
-        StringStruct("ProductVersion", "2.1.0.0"),
+        StringStruct("ProductVersion", "2.2.0.0"),
                         StringStruct("Comments", "面向数学教师的离线函数教学工作台 · PySide6 / Qt 高 DPI 版"),
                     ],
                 )

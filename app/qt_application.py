@@ -33,6 +33,7 @@ from .qt_lab import LabView
 from .qt_library import LibraryView
 from .qt_lesson import LessonView
 from .qt_practice import PracticeView
+from .qt_plot import RENDER_BACKEND_ENV
 from .qt_tools import ToolsView
 
 
@@ -460,7 +461,7 @@ class AboutDialog(QDialog):
             t.setStyleSheet(f"color:{T.INK_2};")
             row.addWidget(t, 1)
             lay.addLayout(row)
-        tech = QLabel("PySide6 / Qt  ·  离线运行，不收集数据  ·  界面与图像矢量自绘，适配高 DPI 与触控")
+        tech = QLabel("PySide6 / Qt  ·  实时看图可选 OpenGL GPU 加速 / CPU 兼容渲染  ·  离线运行，不收集数据  ·  适配高 DPI 与触控")
         tech.setWordWrap(True)
         tech.setFont(T.ui(8.9, 400))
         tech.setStyleSheet(f"color:{T.MUTED}; background:{T.SURFACE_2}; border-radius:10px; padding:10px 12px;")
@@ -502,6 +503,7 @@ GUIDE_HTML = """
 <p><b>触屏手势：</b>单指按住图像拖动即可平移；双指捏合可缩放；双击复位。右侧的滑块圆柄与按钮热区均已放大，也可直接用键盘操作。</p>
 <p><b>鼠标键盘：</b>在图像上滚动滚轮，以指针位置为中心缩放；按住左键拖动平移；双击图像或按 <b>Home / 0</b> 复位。<b>＋ / −</b> 以图像中心缩放。可用 Tab 键在控件间移动，空格或回车激活按钮。</p>
 <p><b>单独看图：</b>点击实验室右上角的「单独看图」，会隐藏侧栏、菜单和编辑面板，把当前函数的图像放大到整个窗口；缩放、平移和悬浮读数照常可用。点击「退出看图」或按 <b>Esc</b> 返回，同一窗口内当前的函数、参数与视窗都会保留。</p>
+<p><b>GPU 加速看图：</b>实时函数图像默认尝试交给显卡的 OpenGL 管线绘制，画图卡片标题旁会显示「GPU 加速」；如果驱动或硬件不支持，会自动回退为「CPU 渲染」，不影响操作。可在菜单「工作台 → GPU 加速看图」随时切换。PNG / SVG 导出始终使用独立的 CPU 矢量渲染，以获得干净、可复现的高清结果。</p>
 <h2>三、随堂练习与打印</h2>
 <p>选择「二次函数 / 三角函数 / 指数与对数 / 函数概念」及 5、8、10 题，点击「换一组题」会用新随机种子重新组卷。点击一个选项即可提交；答错时高亮正确答案并显示解析，答题卡同步统计已作答、答对与正确率。</p>
 <p>「显示答案解析」会在当前题显示教师参考答案，并让导出文件包含答案与解析；关闭时为仅含题目的学生版。点击「导出可打印试卷」选择保存位置，再用浏览器打开导出的 HTML 文件打印即可；建议 A4 纵向、默认边距、开启背景图形。</p>
@@ -538,6 +540,8 @@ class FunctionTeacherApp(QMainWindow):
         self._about_dialog: Optional[AboutDialog] = None
         self.views: Dict[str, QWidget] = {}
         self._on_show_hooks = []
+        self._suppress_backend_notice = False
+        self._last_render_backend = "raster"
         self._build_ui()
         self._build_menus()
         self._restore_window()
@@ -638,6 +642,13 @@ class FunctionTeacherApp(QMainWindow):
         lesson.openLab.connect(self.open_lab_preset)
         self.toast = T.Toast(root)
         self.toast.hide()
+        # 环境变量优先级最高（自动测试/兼容模式）；否则应用上次在菜单里的选择。
+        if not os.environ.get(RENDER_BACKEND_ENV):
+            preference = self.settings.get("render_backend")
+            if preference in ("cpu", "raster"):
+                lab.set_render_backend("cpu")
+            elif preference in ("gpu", "opengl") and lab.plot.backend != "opengl":
+                lab.set_render_backend("gpu")
 
     def _build_menus(self):
         bar = self.menuBar()
@@ -660,6 +671,13 @@ class FunctionTeacherApp(QMainWindow):
         for i, key in enumerate(NAV_KEYS):
             self._action(wm, VIEW_TITLES[key], QKeySequence(f"Ctrl+{i + 1}"),
                          lambda checked=False, k=key: self.show_view(k))
+        wm.addSeparator()
+        self.gpu_action = self._action(wm, "GPU 加速看图", None, self._toggle_gpu_render)
+        self.gpu_action.setCheckable(True)
+        self.gpu_action.setChecked(self.views["lab"].plot.backend == "opengl")
+        self.gpu_action.setStatusTip("实时函数图像优先交给显卡绘制；关闭后使用 CPU 兼容渲染")
+        self._last_render_backend = self.views["lab"].plot.backend
+        self.views["lab"].plot.backendChanged.connect(self._on_render_backend_changed)
         hm = bar.addMenu("帮助(&H)")
         self._action(hm, "使用指南", QKeySequence("F1"), self.show_guide)
         self._action(hm, "关于 67函数", None, self.show_about)
@@ -672,6 +690,44 @@ class FunctionTeacherApp(QMainWindow):
         act.triggered.connect(slot)
         menu.addAction(act)
         return act
+
+    def _toggle_gpu_render(self, checked: bool = False):
+        """菜单切换实时看图后端；不改动当前函数、视窗或导出路径。"""
+        lab = self.views["lab"]
+        self._suppress_backend_notice = True
+        try:
+            if checked:
+                ok = lab.set_render_backend("gpu")
+                self.set_setting("render_backend", "gpu")
+                if not ok:
+                    self.notify("无法创建显卡看图视口，已使用 CPU 兼容渲染。", "warn")
+                else:
+                    self.notify("已请求 GPU 加速看图，正在验证 OpenGL 上下文…", "info")
+            else:
+                lab.set_render_backend("cpu")
+                self.set_setting("render_backend", "cpu")
+                self.notify("已切换为 CPU 兼容渲染；绘图与导出功能保持不变。", "info")
+        finally:
+            self._suppress_backend_notice = False
+        self.gpu_action.setChecked(lab.plot.backend == "opengl")
+
+    def _on_render_backend_changed(self):
+        """只反映真实后端：GPU 上下文未通过自检时取消勾选并提示回退。"""
+        if not hasattr(self, "gpu_action"):
+            return
+        lab = self.views.get("lab")
+        if lab is None:
+            return
+        current = lab.plot.backend
+        self.gpu_action.setChecked(current == "opengl")
+        if (
+            not self._suppress_backend_notice
+            and self._last_render_backend == "opengl"
+            and current == "raster"
+            and os.environ.get(RENDER_BACKEND_ENV, "").strip().lower() not in ("cpu", "raster", "off", "0", "false", "software")
+        ):
+            self.notify("OpenGL 未通过硬件或绘制自检，已自动回退 CPU 兼容渲染。", "warn")
+        self._last_render_backend = current
 
     # ----------------------------- 导航与通知 ----------------------------- #
     def show_view(self, key: str):
@@ -930,7 +986,7 @@ class FunctionTeacherApp(QMainWindow):
 def _enable_windows_identity():
     if sys.platform == "win32":
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("67Function.Teacher.Aurora.2.0")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("67Function.Teacher.Aurora.2.2")
         except Exception:
             pass
 

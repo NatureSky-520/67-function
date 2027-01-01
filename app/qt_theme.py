@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 APP_NAME = "67函数"
 APP_TITLE = "67函数 · 教师函数教学台"
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 EDITION = "Aurora"
 
 # ---------- 色板：暖纸色 + 深海蓝 + 珊瑚橙 ----------

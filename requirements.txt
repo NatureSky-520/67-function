@@ -1,3 +1,5 @@
-# 67函数 Aurora 的运行依赖
-# 已验证环境：Python 3.12.9、PySide6-Essentials 6.12.0、Windows 11 64 位
+# 67函数 2.2.0 Aurora —— 运行依赖（Python 3.9+，已在 Python 3.12 验证）
+# 界面、抗锯齿矢量绘图与高 DPI 支持均由 Qt / PySide6 提供。
 PySide6-Essentials>=6.8,<7
+# 仅在重新打包单文件 exe 时需要；普通源码运行可以不安装。
+pyinstaller>=6.16,<7

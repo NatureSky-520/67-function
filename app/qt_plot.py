@@ -1,22 +1,109 @@
-"""矢量渲染的函数坐标平面（Qt QPainter）。
+"""函数坐标平面：OpenGL GPU 实时视口 + 可回退的 QPainter 矢量渲染。
 
-Qt 在逻辑坐标中绘制，由系统按设备像素比栅格化；曲线、圆点、文字、
-悬浮读数都开启抗锯齿，在 100%–200% 缩放下保持清晰。
+屏幕上优先把实时绘图交给 QOpenGLWidget 的 OpenGL 绘制引擎，由显卡完成
+栅格化与合成；不支持硬件 OpenGL 的机器（或设置
+``SIXTYSEVEN_RENDER_BACKEND=cpu``）会自动使用原来的 CPU QPainter 路径。
+PNG/SVG 导出始终走独立的 CPU 矢量路径，不受窗口显示设备与驱动影响。
 """
 from __future__ import annotations
 
 import math
+import os
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QBrush,
     QNativeGestureEvent,
 )
 from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import qt_theme as T
 from .math_engine import build_segments, evaluate, format_number
+
+
+RENDER_BACKEND_ENV = "SIXTYSEVEN_RENDER_BACKEND"
+GPU_MODES = {"gpu", "opengl", "gl", "on", "1", "true"}
+CPU_MODES = {"cpu", "raster", "software", "off", "0", "false"}
+_SOFTWARE_GL_MARKERS = (
+    "llvmpipe", "softpipe", "swiftshader", "software", "gdi generic",
+    "microsoft basic render", "mesa offscreen", "lavapipe",
+)
+
+
+def requested_plot_backend(explicit: Optional[str] = None) -> str:
+    """返回 'opengl' 或 'raster'；环境变量可强制使用 CPU 兼容模式。"""
+    raw = explicit if explicit is not None else os.environ.get(RENDER_BACKEND_ENV, "auto")
+    mode = str(raw or "auto").strip().lower()
+    if mode in CPU_MODES:
+        return "raster"
+    return "opengl"
+
+
+def read_opengl_identity(context) -> Dict[str, str]:
+    """读取当前 OpenGL 上下文的显卡信息；任何驱动异常都安全返回空信息。"""
+    result: Dict[str, str] = {}
+    try:
+        if context is None or not context.isValid():
+            return result
+        funcs = context.functions()
+        for key, token in (("vendor", 0x1F00), ("renderer", 0x1F01), ("version", 0x1F02)):
+            value = funcs.glGetString(token)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            result[key] = str(value or "").strip()
+    except Exception:
+        return {}
+    return result
+
+
+def is_hardware_renderer(identity: Dict[str, str]) -> bool:
+    """软件 OpenGL（llvmpipe / SwiftShader 等）不算 GPU 硬件加速。"""
+    renderer = identity.get("renderer", "")
+    vendor = identity.get("vendor", "")
+    if not renderer:
+        return False
+    haystack = f"{vendor} {renderer}".lower()
+    return not any(marker in haystack for marker in _SOFTWARE_GL_MARKERS)
+
+
+class _GpuPlotViewport(QOpenGLWidget):
+    """内存中的 OpenGL 子视口：不接收输入，由 PlotCanvas 统一处理交互。
+
+    画法与 CPU 路径共用 ``paint_contents``，因此坐标、文字、曲线和标记
+    完全同源；这里只是把栅格化/合成从 CPU 绘图设备换成显卡 OpenGL。
+    """
+
+    def __init__(self, owner: "PlotCanvas"):
+        super().__init__(owner)
+        self._owner = owner
+        self._engine = ""
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoFillBackground(False)
+        self.setUpdateBehavior(QOpenGLWidget.UpdateBehavior.PartialUpdate)
+        self.setAccessibleName("函数图像（GPU 加速）")
+
+    def initializeGL(self) -> None:
+        self._owner._on_gpu_ready(read_opengl_identity(self.context()))
+
+    def paintGL(self) -> None:
+        p = QPainter(self)
+        try:
+            engine = p.paintEngine()
+            self._engine = str(engine.type()) if engine is not None else ""
+            # PlotCanvas 位于白色卡片内。先铺同色底，圆角外与卡片自然衔接，
+            # 同时避免依赖 OpenGL 子控件半透明合成的平台差异。
+            p.fillRect(self.rect(), QColor(T.SURFACE))
+            self._owner.paint_contents(
+                p, QRectF(0.0, 0.0, float(self.width()), float(self.height())),
+                interactive=True,
+            )
+        finally:
+            p.end()
+        self._owner._note_gpu_paint(self._engine)
 
 
 def default_view() -> Dict[str, float]:
@@ -81,8 +168,9 @@ def _clip_segment_to_rect(x0: float, y0: float, x1: float, y1: float, rect: QRec
 class PlotCanvas(QWidget):
     viewChanged = Signal(dict)
     hovered = Signal(object)
+    backendChanged = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, backend: Optional[str] = None):
         super().__init__(parent)
         self.functions: List[dict] = []
         self.params: Dict[str, float] = {}
@@ -106,6 +194,143 @@ class PlotCanvas(QWidget):
         self.setAccessibleName("函数图像")
         self.setAccessibleDescription("单指或鼠标左键拖动平移，滚轮或双指捏合缩放，双击复位")
         self.setToolTip("拖动平移 · 滚轮缩放 · 双击复位")
+        # 屏幕显示后端：OpenGL（默认尝试硬件 GPU）或 CPU QPainter。
+        self._gpu_view: Optional[_GpuPlotViewport] = None
+        self._backend = "raster"
+        self._gpu_identity: Dict[str, str] = {}
+        self._gpu_error = ""
+        self._gpu_paint_count = 0
+        self._gpu_engine = ""
+        self._gpu_health_tries = 0
+        if requested_plot_backend(backend) == "opengl":
+            self._start_gpu_view()
+
+    # ---------- rendering backend ----------
+    @property
+    def backend(self) -> str:
+        """屏幕显示后端：'opengl' 为 GPU 加速，'raster' 为 CPU 兼容路径。"""
+        return self._backend
+
+    @property
+    def gpu_identity(self) -> Dict[str, str]:
+        return dict(self._gpu_identity)
+
+    @property
+    def backend_label(self) -> str:
+        return "GPU 加速" if self._backend == "opengl" else "CPU 渲染"
+
+    @property
+    def backend_tooltip(self) -> str:
+        if self._backend == "opengl":
+            ident = self._gpu_identity
+            if ident.get("renderer"):
+                return (
+                    "OpenGL 硬件加速 · 实时函数图像由显卡绘制\n"
+                    f"{ident.get('renderer', '')}\n{ident.get('version', '')}\n"
+                    "PNG / SVG 导出使用独立的 CPU 矢量渲染，保持确定一致。"
+                )
+            return "正在初始化 OpenGL 显卡渲染…"
+        reason = self._gpu_error or "已手动选择 CPU 兼容模式"
+        return (
+            "CPU 矢量渲染（兼容模式）\n"
+            f"{reason}\n"
+            "可在 工作台 → GPU 加速看图 切换；\n"
+            f"也可设置环境变量 {RENDER_BACKEND_ENV}=cpu / gpu 后启动。"
+        )
+
+    def set_backend(self, mode: str) -> bool:
+        """运行时切换看图后端；返回请求是否已生效（GPU 仍会异步自检）。"""
+        choice = str(mode or "").strip().lower()
+        if choice in CPU_MODES:
+            self._gpu_error = "已手动选择 CPU 兼容模式"
+            self._fallback_to_raster()
+            return self._backend == "raster"
+        if choice in GPU_MODES or choice == "auto":
+            if self._backend == "opengl" and self._gpu_view is not None:
+                return True
+            self._gpu_error = ""
+            self._gpu_identity = {}
+            self._gpu_paint_count = 0
+            self._gpu_engine = ""
+            self._gpu_health_tries = 0
+            return self._start_gpu_view()
+        return False
+
+    def _start_gpu_view(self) -> bool:
+        """在当前控件内嵌入 OpenGL 视口；失败时保持/回退到 CPU，不中断交互。"""
+        if self._gpu_view is not None:
+            return True
+        try:
+            view = _GpuPlotViewport(self)
+            view.setGeometry(self.rect())
+            self._gpu_view = view
+            self._backend = "opengl"
+            self._gpu_error = ""
+            self.setAccessibleName("函数图像（GPU 加速）")
+            view.show()
+            view.raise_()
+            # 真正显示并开始绘制后再自检；藏在其它标签页中时不能误判为失败。
+            if self.isVisible():
+                self._gpu_health_tries = 0
+                QTimer.singleShot(1100, self._check_gpu_health)
+            self.update()
+            self.backendChanged.emit()
+            return True
+        except Exception as exc:
+            self._gpu_error = f"OpenGL 视口创建失败：{exc}"
+            self._gpu_view = None
+            self._backend = "raster"
+            self.backendChanged.emit()
+            return False
+
+    def _on_gpu_ready(self, identity: Dict[str, str]) -> None:
+        """OpenGL 上下文就绪：只有真实硬件实现才保留 GPU 后端。"""
+        if self._gpu_view is None:
+            return
+        if not identity or not is_hardware_renderer(identity):
+            self._gpu_error = "检测到软件 OpenGL，不把它当作 GPU 加速"
+            # 不在 initializeGL / paintGL 调用栈中销毁自己，等事件循环下一拍。
+            QTimer.singleShot(0, self._fallback_to_raster)
+            return
+        self._gpu_identity = dict(identity)
+        self._gpu_error = ""
+        self.backendChanged.emit()
+        self.update()
+
+    def _check_gpu_health(self) -> None:
+        view = self._gpu_view
+        if view is None:
+            return
+        if not self.isVisible():
+            return
+        if not view.isValid() or self._gpu_paint_count == 0 or "OpenGL" not in self._gpu_engine:
+            if view.isValid() and self._gpu_paint_count == 0 and self._gpu_health_tries < 2:
+                self._gpu_health_tries += 1
+                QTimer.singleShot(500, self._check_gpu_health)
+                return
+            self._gpu_error = "OpenGL 上下文未通过绘制自检，已回退 CPU"
+            self._fallback_to_raster()
+
+    def _fallback_to_raster(self) -> None:
+        view, self._gpu_view = self._gpu_view, None
+        if view is not None:
+            try:
+                view.hide()
+                view.setParent(None)
+                view.deleteLater()
+            except RuntimeError:
+                pass
+        self.setAccessibleName("函数图像")
+        self._gpu_engine = ""
+        self._gpu_identity = {}
+        if self._backend != "raster":
+            self._backend = "raster"
+            self.backendChanged.emit()
+        self.update()
+
+    def _note_gpu_paint(self, engine: str) -> None:
+        self._gpu_paint_count += 1
+        self._gpu_engine = engine
 
     # ---------- public API ----------
     def set_data(self, functions: List[dict], params: Dict[str, float], active: int = 0) -> None:
@@ -140,7 +365,18 @@ class PlotCanvas(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self._gpu_view is not None:
+            self._gpu_view.setGeometry(self.rect())
+            self._gpu_view.update()
         self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._gpu_view is not None:
+            self._gpu_view.setGeometry(self.rect())
+            self._gpu_view.update()
+            self._gpu_health_tries = 0
+            QTimer.singleShot(1100, self._check_gpu_health)
 
     # ---------- geometry ----------
     def _plot_rect(self, rect: QRectF) -> QRectF:
@@ -402,6 +638,10 @@ class PlotCanvas(QWidget):
 
     # ---------- painting ----------
     def paintEvent(self, event):
+        if self._gpu_view is not None:
+            # 真正的像素由 OpenGL 子视口绘制；这里只安排下一帧即可。
+            self._gpu_view.update()
+            return
         p = QPainter(self)
         try:
             self.paint_contents(p, QRectF(self.rect()), interactive=True)
