@@ -4,7 +4,7 @@
 
 <p align="center"><strong>让每一个函数，都被看见。</strong></p>
 
-<p align="center">面向数学教师的离线函数教学工作台 · <strong>v2.2.0 Aurora</strong></p>
+<p align="center">面向数学教师的离线函数教学工作台 · <strong>v2.2.1 Aurora</strong></p>
 
 > 一个基于 **Python + PySide6 / Qt 6** 的教师端教学软件：多函数绘图、参数实验、教师教案、随堂练习和专注计时器集中在同一个窗口。实时函数图像支持 **OpenGL GPU 硬件加速**，也可一键切换 CPU 兼容渲染。数据只保存在本机，不联网、不需要账号。
 
@@ -16,7 +16,7 @@
 
 不包含宣传片、视频工程、配乐、成片、推广海报或任何音视频素材。运行时不需要这些内容。
 
-- 主程序版本：`2.2.0`（Aurora）
+- 主程序版本：`2.2.1`（Aurora）
 - 验证环境：Windows 11 64 位、Python 3.12.9、PySide6-Essentials 6.12.0
 - 运行依赖：仅 `PySide6-Essentials`；表达式解析、数值分析、绘图与题库全部由本仓库代码实现
 - 开源许可：MIT（见 [LICENSE](LICENSE)）；第三方依赖许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -40,7 +40,7 @@ python run_67.py
 
 | 函数实验室 · 正弦型 | 函数实验室 · 二次函数 |
 | --- | --- |
-| ![函数实验室](docs/screenshots/02-lab.png) | ![二次函数实验](docs/screenshots/03-lab-quadratic.png) |
+| ![v2.2.1 函数实验室：GPU 加速与 4× MSAA](docs/screenshots/02-lab.png) | ![二次函数实验](docs/screenshots/03-lab-quadratic.png) |
 
 | 示例图库 · 12 个场景 | 教师教案 |
 | --- | --- |
@@ -50,19 +50,28 @@ python run_67.py
 | --- | --- |
 | ![随堂练习](docs/screenshots/06-practice.png) | ![专注计时器](docs/screenshots/07-tools.png) |
 
-更多截图：[关于窗口](docs/screenshots/08-about.png) · [使用指南](docs/screenshots/09-guide.png) · [150% 缩放](docs/screenshots/10-hidpi-150.png) · [1100×650 紧凑窗口](docs/screenshots/11-compact-window.png) · [1920×1150 最大化主图](docs/screenshots/13-lab-maximized.png) · [单独看图](docs/screenshots/14-focus-mode.png) · [坐标轴边界修复示例](docs/screenshots/15-boundary-fixed.png) · [PNG 导出示例](docs/screenshots/16-export-example.png)
+更多截图：[关于窗口](docs/screenshots/08-about.png) · [使用指南](docs/screenshots/09-guide.png) · [150% 缩放](docs/screenshots/10-hidpi-150.png) · [1100×650 紧凑窗口](docs/screenshots/11-compact-window.png) · [1920×1150 最大化主图](docs/screenshots/13-lab-maximized.png) · [单独看图](docs/screenshots/14-focus-mode.png) · [坐标轴边界修复示例](docs/screenshots/15-boundary-fixed.png) · [PNG 导出示例](docs/screenshots/16-export-example.png) · [GPU 加速状态](docs/screenshots/19-gpu-acceleration.png) · [CPU 兼容渲染状态](docs/screenshots/20-cpu-fallback.png)
 
-## v2.2.0 更新：OpenGL GPU 加速看图
+> 上表中除 GPU 状态图外，其余界面图沿用 v2.2.0 的 Aurora 界面；v2.2.1 主要改善绘图热路径、GPU 曲线边缘质量与运行流畅度，不改变信息架构与主要交互。
+
+## v2.2.1 更新：拖动参数更跟手，GPU 曲线边缘更细腻
+
+- **GPU 视口请求 4× MSAA**：在原有 OpenGL 视口上请求四倍多重采样，本机实测曲线边缘比单采样更平滑、更接近 CPU 矢量绘制的观感（最终采样数可由显卡 / 驱动决定）。可用环境变量 `SIXTYSEVEN_GPU_MSAA=0/2/4/8` 调整，默认 `4`；`0` 可关闭。PNG / SVG 导出仍走独立的 CPU 矢量路径，不受此设置影响。
+- **绘图热路径加速**：表达式首次解析后编译为可复用的求值器；连续函数的采样、曲线与观察标记使用有界缓存；GPU 视口仅在真实显示并成功绘制后完成健康自检，正常使用时不会周期性计时轮询。数值分析精度与交互行为保持不变。
+- **本机实测（RTX 4050 Laptop GPU，1440×900）**：同一正弦函数静置重绘，GPU 中位 **4.43 ms/帧**，CPU 中位 **6.53 ms/帧**（约快 **1.47 倍**）。连续拖动参数 `b` 并重绘，12 个示例场景的 GPU 中位耗时 **5.28–11.26 ms/帧**，CPU 为 **5.14–12.80 ms/帧**；中位加速约 **1.08 倍**（各场景 0.97–1.30 倍，一次函数在测量噪声内相当，并非所有场景都更快）。这些是当前开发机的同步绘制时间，不是所有显卡的帧率承诺；集成显卡仍可手动切到 CPU，自动回退机制保持不变。
+- **回归验证**：重新检查 GPU / CPU 对照、切换与重启记忆、环境变量强制 CPU、软件渲染器回退、绘制失败回退、两种后端导出哈希一致；并重新构建、启动、正常退出单文件构建（版本资源 `2.2.1.0`）。采样设置、测量方法与排错见 [`docs/GPU_ACCELERATION.md`](docs/GPU_ACCELERATION.md)。
+
+![v2.2.1 函数实验室：实时图像由 GPU 渲染并请求 4× MSAA，卡片显示 GPU 加速](docs/screenshots/02-lab.png)
+
+![同一函数在关闭 GPU 后由 CPU 兼容路径绘制：图像、标记与交互保持不变，并显示 CPU 渲染状态](docs/screenshots/20-cpu-fallback.png)
+
+## v2.2.0：引入 OpenGL GPU 加速看图
 
 - 函数实验室的实时图像视口在兼容的 Windows 显卡上使用 Qt `QOpenGLWidget` 与 `OpenGL2` 绘制引擎，由显卡完成抗锯齿栅格化与合成。画图卡片标题旁显示 `GPU 加速`（初始化中显示 `GPU 初始化中…`）；其余界面控件仍是轻量 Qt 控件。
 - 程序读取实际 OpenGL 厂商、型号、版本，并检查绘制自检；`llvmpipe`、`SwiftShader` 等软件实现不会被当作硬件加速。上下文失败或绘制异常时自动在原窗口回退 `CPU 渲染`，保留当前函数、参数和视窗。
 - 菜单「工作台 → GPU 加速看图」可即时切换并记忆；环境变量 `SIXTYSEVEN_RENDER_BACKEND=cpu` 强制 CPU，`gpu` 主动尝试 GPU。标识悬浮提示显示显卡型号、OpenGL 版本或回退原因。
 - **PNG / SVG 导出不受影响**：导出继续使用独立的 CPU 矢量路径，同一函数在 GPU 与 CPU 模式下导出的 PNG 哈希完全一致。
 - 本开发机实测：NVIDIA GeForce RTX 4050 Laptop GPU，OpenGL 4.6.0 NVIDIA 621.47，实际绘制引擎 `Type.OpenGL2`；GPU/CPU 切换、重启记忆、环境变量、软件渲染器回退、绘制失败回退、交互与导出均通过测试。细节与兼容性说明见 [`docs/GPU_ACCELERATION.md`](docs/GPU_ACCELERATION.md)。
-
-![v2.2.0 函数实验室：实时图像由 GPU 渲染，卡片显示 GPU 加速](docs/screenshots/02-lab.png)
-
-![关闭 GPU 后的 CPU 兼容路径：图像、标记与交互保持不变](docs/screenshots/20-cpu-fallback.png)
 
 ## 功能一览
 
@@ -75,7 +84,7 @@ python run_67.py
 - 最多四个函数槽 f₁～f₄，独立曲线配色、显示 / 隐藏、移除与切换当前函数。
 - 自研表达式解析与绘图，无第三方数学库依赖：支持 `+ - × ÷ ^`、括号、隐式乘法（如 `2x`、`a(x-c)^2`）、常用函数 `sin cos tan asin acos atan sinh cosh tanh exp ln lg abs sqrt floor ceil sign round` 等，以及常量 `pi`、`π` 和 `e`。
 - 参数滑块 `a b c d` 及扩展参数按当前表达式显示；提供随函数类型变化的变量含义、提示与默认参数。
-- **GPU 看图后端**：默认在嵌入的 OpenGL 视口内由显卡绘制、合成；不支持硬件 OpenGL 时自动回退 CPU。菜单「工作台 → GPU 加速看图」或环境变量 `SIXTYSEVEN_RENDER_BACKEND=cpu / gpu` 可选；状态标识显示实际后端。
+- **GPU 看图后端**：默认在嵌入的 OpenGL 视口内由显卡绘制、合成，并请求 4× MSAA；不支持硬件 OpenGL 时自动回退 CPU。菜单「工作台 → GPU 加速看图」或环境变量 `SIXTYSEVEN_RENDER_BACKEND=cpu / gpu` 可选；`SIXTYSEVEN_GPU_MSAA=0/2/4/8` 可调整采样。状态标识显示实际后端。
 - **图像交互**：滚轮以指针位置为中心缩放、按住拖动平移、双击或 `Home/0` 复位、`+/-` 缩放；支持单指平移、双指捏合以及触控板手势。GPU 与 CPU 后端下交互和几何一致。
 - **图像观察**：在当前视窗内数值估算零点、y 轴交点、局部极值、奇偶性，并明确标注结果来自有限采样，关键结论需结合解析推导。
 - **单独看图**：右上角「单独看图」隐藏侧栏、菜单、表达式和参数面板，在同一窗口将当前函数图像放到最大；`Esc` 或「退出看图」恢复，参数与视窗原样保留。
@@ -128,7 +137,7 @@ python -m unittest discover -s tests -v
 
 `tests/test_core.py` 不依赖图形界面，覆盖表达式求值、隐式乘法、参数识别、定义域边界、间断点、零点分析、题库确定性和教师版 / 学生版 HTML 差异。当前共 **9 项核心回归测试**。
 
-界面部分在开发时另行于真实 Windows 窗口和 Qt 隐藏屏幕渲染中验证：12 个预设、PNG/SVG 导出、工作区 JSON 往返、作答流程与解析、计时器、紧凑布局、100%–150% 缩放和单独看图模式。GPU 实时视口另外验证了硬件身份、实际 `OpenGL2` 绘制、GPU 下缩放/平移、CPU/GPU 即时切换与重启记忆、软件渲染器回退和绘制失败回退，以及两种后端导出哈希一致。截图见 `docs/screenshots/`。若修改了界面，建议同时手动走查 1440×900、1100×650 和最小 900×590 三种尺寸。
+界面部分在开发时另行于真实 Windows 窗口和 Qt 隐藏屏幕渲染中验证：12 个预设、PNG/SVG 导出、工作区 JSON 往返、作答流程与解析、计时器、紧凑布局、100%–150% 缩放和单独看图模式。GPU 实时视口另外验证了硬件身份、实际 `OpenGL2` 绘制、GPU 下缩放/平移、CPU/GPU 即时切换与重启记忆、软件渲染器回退和绘制失败回退，以及两种后端导出哈希一致。v2.2.1 还对照了 GPU / CPU 同一视口的绘制差异、拖动重绘耗时、`SIXTYSEVEN_GPU_MSAA` 与回归导出，并重新完成 Windows 单文件构建和启动验收。截图见 `docs/screenshots/`。若修改了界面，建议同时手动走查 1440×900、1100×650 和最小 900×590 三种尺寸。
 
 ## 本地数据与隐私
 

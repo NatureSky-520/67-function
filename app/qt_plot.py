@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import math
 import os
+from collections import OrderedDict
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QBrush,
+    QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QBrush, QSurfaceFormat,
     QNativeGestureEvent,
 )
 from PySide6.QtWidgets import QSizePolicy, QWidget
@@ -24,6 +25,7 @@ from .math_engine import build_segments, evaluate, format_number
 
 
 RENDER_BACKEND_ENV = "SIXTYSEVEN_RENDER_BACKEND"
+GPU_MSAA_ENV = "SIXTYSEVEN_GPU_MSAA"
 GPU_MODES = {"gpu", "opengl", "gl", "on", "1", "true"}
 CPU_MODES = {"cpu", "raster", "software", "off", "0", "false"}
 _SOFTWARE_GL_MARKERS = (
@@ -39,6 +41,15 @@ def requested_plot_backend(explicit: Optional[str] = None) -> str:
     if mode in CPU_MODES:
         return "raster"
     return "opengl"
+
+
+def requested_gpu_msaa() -> int:
+    """QOpenGLWidget 内部 FBO 的多重采样档位（默认 4×，可设 0/2/4/8 对比）。"""
+    try:
+        value = int(os.environ.get(GPU_MSAA_ENV, "4"))
+    except (TypeError, ValueError):
+        value = 4
+    return value if value in (0, 2, 4, 8) else 4
 
 
 def read_opengl_identity(context) -> Dict[str, str]:
@@ -79,6 +90,13 @@ class _GpuPlotViewport(QOpenGLWidget):
         super().__init__(owner)
         self._owner = owner
         self._engine = ""
+        # QOpenGLWidget 的内部 FBO 会按请求的多重采样抗锯齿重新分配。
+        # 仅设置 QSurfaceFormat 默认值在部分 Qt/Windows 版本上不会传给子控件。
+        fmt = self.format()
+        samples = requested_gpu_msaa()
+        if fmt.samples() != samples:
+            fmt.setSamples(samples)
+            self.setFormat(fmt)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -202,6 +220,8 @@ class PlotCanvas(QWidget):
         self._gpu_paint_count = 0
         self._gpu_engine = ""
         self._gpu_health_tries = 0
+        self._curve_cache: "OrderedDict[tuple, list]" = OrderedDict()
+        self._marker_cache: "OrderedDict[tuple, object]" = OrderedDict()
         if requested_plot_backend(backend) == "opengl":
             self._start_gpu_view()
 
@@ -332,12 +352,41 @@ class PlotCanvas(QWidget):
         self._gpu_paint_count += 1
         self._gpu_engine = engine
 
+    def _param_key(self) -> tuple:
+        return tuple(float(self.params.get(name, 1.0)) for name in ("a", "b", "c", "d"))
+
+    def _segments_for(self, tree, xmin: float, xmax: float, count: int):
+        """同一函数、参数、窗口与采样密度的曲线分段只计算一次。"""
+        key = (tree, self._param_key(), xmin, xmax, count)
+        try:
+            segs = self._curve_cache.pop(key)
+        except (KeyError, TypeError):
+            segs = build_segments(tree, self.params, xmin, xmax, count)
+        self._curve_cache[key] = segs
+        if len(self._curve_cache) > 24:
+            self._curve_cache.popitem(last=False)
+        return segs
+
+    def _analysis_for(self, tree, xmin: float, xmax: float, sample_count: int):
+        key = (tree, self._param_key(), xmin, xmax, sample_count)
+        try:
+            an = self._marker_cache.pop(key)
+        except (KeyError, TypeError):
+            from .math_engine import analyze_function
+            an = analyze_function(tree, self.params, xmin, xmax, sample_count)
+        self._marker_cache[key] = an
+        if len(self._marker_cache) > 24:
+            self._marker_cache.popitem(last=False)
+        return an
+
     # ---------- public API ----------
     def set_data(self, functions: List[dict], params: Dict[str, float], active: int = 0) -> None:
         self.functions = functions
         self.params = params
         self.active = active
         self._hover = None
+        self._curve_cache.clear()
+        self._marker_cache.clear()
         self.update()
 
     def set_view(self, view: Dict[str, float], home: Optional[Dict[str, float]] = None) -> None:
@@ -761,7 +810,7 @@ class PlotCanvas(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             count = max(420, int(rect.width() * 1.7))
             try:
-                segs = build_segments(fn["tree"], self.params, xmin, xmax, count)
+                segs = self._segments_for(fn["tree"], xmin, xmax, count)
             except Exception:
                 continue
             # 先裁剪线段、保留与绘图区的真实交点，再交给 QPainter 描边。
@@ -839,9 +888,8 @@ class PlotCanvas(QWidget):
 
     def _draw_markers(self, p: QPainter, rect: QRectF, fn: dict) -> None:
         try:
-            from .math_engine import analyze_function
             xmin, xmax, ymin, ymax, _ = self._range_for_rect(rect)
-            an = analyze_function(fn["tree"], self.params, xmin, xmax, 520)
+            an = self._analysis_for(fn["tree"], xmin, xmax, 520)
         except Exception:
             return
         p.save()

@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
@@ -292,14 +293,61 @@ def _eval(node, env: Dict[str, float]) -> float:
     raise ExpressionError("表达式结构异常", None, "")
 
 
+@lru_cache(maxsize=256)
+def _compiled_evaluator(node):
+    """把只读 AST 编译成闭包；坐标采样每帧会调用上万次。
+
+    与 ``_eval`` 使用完全相同的运算顺序（包括幂运算和函数调用），只是
+    把逐节点分派和临时环境字典换成位置参数元组，语义不变。
+    """
+    kind = node[0]
+    if kind == "num":
+        value = float(node[1])
+        return lambda env: value
+    if kind == "var":
+        name = node[1]
+        if name == "x":
+            return lambda env: env[0]
+        index = {"a": 1, "b": 2, "c": 3, "d": 4}.get(name)
+        if index is not None:
+            return lambda env: env[index]
+        raise ExpressionError("表达式结构异常", None, "")
+    if kind == "neg":
+        operand = _compiled_evaluator(node[1])
+        return lambda env: -operand(env)
+    if kind == "bin":
+        op = node[1]
+        left = _compiled_evaluator(node[2])
+        right = _compiled_evaluator(node[3])
+        if op == "+":
+            return lambda env: left(env) + right(env)
+        if op == "-":
+            return lambda env: left(env) - right(env)
+        if op == "*":
+            return lambda env: left(env) * right(env)
+        if op == "/":
+            return lambda env: left(env) / right(env)
+        if op == "^":
+            return lambda env: left(env) ** right(env)
+        raise ExpressionError("表达式结构异常", None, "")
+    if kind == "call":
+        fn = FUNCTIONS[node[1]]
+        arg = _compiled_evaluator(node[2])
+        return lambda env: fn(arg(env))
+    raise ExpressionError("表达式结构异常", None, "")
+
+
 def evaluate(tree, x: float, params: Optional[Dict[str, float]] = None) -> Optional[float]:
     """在 x 处求值。无定义（如 sqrt(-1)、1/0、ln(0)）或溢出时返回 None。"""
-    env = {"x": float(x)}
     if params:
-        for name in PARAMS:
-            env[name] = float(params.get(name, 1.0))
+        env = (
+            float(x), float(params.get("a", 1.0)), float(params.get("b", 1.0)),
+            float(params.get("c", 1.0)), float(params.get("d", 1.0)),
+        )
+    else:
+        env = (float(x), 1.0, 1.0, 1.0, 1.0)
     try:
-        value = _eval(tree, env)
+        value = _compiled_evaluator(tree)(env)
         value = float(value)
         if not math.isfinite(value):
             return None
@@ -553,6 +601,40 @@ def _boundary_run(tree, params, good_x, good_y, bad_x) -> List[Tuple[float, floa
     return pts
 
 
+@lru_cache(maxsize=256)
+def _is_globally_continuous(tree) -> bool:
+    """表达式在整个实数范围内有限且连续时返回 True（保守判定）。
+
+    这类函数不会藏有竖直渐近线、偶次极点或定义域边界，采样点之间无需
+    做变号二分与七点探针。只做结构判定，不依赖参数的具体值，因此拖动
+    滑块时仍然成立。除法、tan、开方、对数、负数/未知指数、取整等一律
+    返回 False，继续走原有的精确断段探测。
+    """
+    kind = tree[0]
+    if kind in ("num", "var"):
+        return True
+    if kind == "neg":
+        return _is_globally_continuous(tree[1])
+    if kind == "call":
+        return tree[1] in ("sin", "cos", "atan", "sinh", "cosh", "tanh", "exp", "abs") \
+            and _is_globally_continuous(tree[2])
+    if kind == "bin":
+        op = tree[1]
+        left, right = tree[2], tree[3]
+        if op in ("+", "-", "*"):
+            return _is_globally_continuous(left) and _is_globally_continuous(right)
+        if op == "^" and _is_globally_continuous(left) and _is_globally_continuous(right):
+            # x 的非负整数次幂是整函数；正数常数的任意实指数幂也在 R 上光滑。
+            if right[0] == "num":
+                exponent = float(right[1])
+                if math.isfinite(exponent) and exponent >= 0 and exponent == int(exponent):
+                    return True
+            if left[0] == "num" and float(left[1]) > 0:
+                return True
+        return False
+    return False
+
+
 def build_segments(tree, params: Dict[str, float], xmin: float, xmax: float, count: int = 1200):
     """生成连续可画的曲线段。
 
@@ -565,6 +647,21 @@ def build_segments(tree, params: Dict[str, float], xmin: float, xmax: float, cou
         return []
     # 统一把无定义、无穷大和远超窗口的值视作“此处无曲线”。
     ys = [None if (y is None or not math.isfinite(y) or abs(y) > _PLOT_Y_LIMIT) else y for y in ys]
+    if _is_globally_continuous(tree):
+        # 整函数/多项式/三角函数等没有隐藏的竖直间断，采样点直接连线。
+        # 若数值超出绘图上限而被过滤，就在那里自然断开，由渲染裁剪。
+        simple: List[List[Tuple[float, float]]] = []
+        run: List[Tuple[float, float]] = []
+        for x, y in zip(xs, ys):
+            if y is None:
+                if len(run) > 1:
+                    simple.append(run)
+                run = []
+            else:
+                run.append((x, y))
+        if len(run) > 1:
+            simple.append(run)
+        return simple
     segments: List[List[Tuple[float, float]]] = []
     current: List[Tuple[float, float]] = []
 
